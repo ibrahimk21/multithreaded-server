@@ -20,3 +20,13 @@ cmake-build-*/
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# Test files
+*.py
+*.sh
+*.md
+
+# Draft files
+*.draft.c
+
+_MACOSX/
