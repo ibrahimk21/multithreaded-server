@@ -129,6 +129,65 @@ int threadpool_dequeue(ThreadPool *pool) {
     return connfd;
 }
 
+/**
+ * Worker thread function (Consumer)
+ * 
+ * Each worker thread runs this function in an infinite loop:
+ * 1. Dequeue a connection (blocks if queue is empty)
+ * 2. Process the request
+ * 3. Close the connection
+ * 4. Repeat
+ * 
+ * @param arg Pointer to WorkerArgs structure
+ * @return NULL (never returns in normal operation)
+ */
+void *worker_thread(void *arg) {
+    WorkerArgs *args = (WorkerArgs *)arg;
+    ThreadPool *pool = args->pool;
+    int thread_id = args->thread_id;
+    server_log log = args->log;
+    int debug_sleep = args->debug_sleep;
+    
+    // Per-thread statistics (persistent across all requests handled by this thread)
+    threads_stats t_stats = malloc(sizeof(struct Threads_stats));
+    if (t_stats == NULL) {
+        fprintf(stderr, "Error: Failed to allocate thread stats for thread %d\n", thread_id);
+        pthread_exit(NULL);
+    }
+    
+    t_stats->id = thread_id;
+    t_stats->stat_req = 0;
+    t_stats->dynm_req = 0;
+    t_stats->post_req = 0;
+    t_stats->total_req = 0;
+    
+    // Infinite loop to process requests
+    while (1) {
+        // Step 1: Dequeue a connection (blocks if queue is empty)
+        int connfd = threadpool_dequeue(pool);
+        
+        // Optional debug sleep to simulate processing delay
+        if (debug_sleep > 0) {
+            usleep(debug_sleep);
+        }
+        
+        // Step 2: Create dummy time_stats for now (will be implemented later)
+        time_stats tm_stats;
+        memset(&tm_stats, 0, sizeof(time_stats));
+        
+        // Step 3: Process the request
+        requestHandle(connfd, tm_stats, t_stats, log);
+        
+        // Step 4: Close the connection
+        Close(connfd);
+    }
+    
+    // This code is unreachable in normal operation, but included for completeness
+    free(t_stats);
+    return NULL;
+}
+
+
 // Parses command-line arguments
 void getargs(int *port, int argc, char *argv[])
 {
