@@ -32,6 +32,19 @@ typedef struct {
 } ThreadPool;
 
 /**
+ * WorkerArgs: Arguments passed to each worker thread
+ */
+typedef struct {
+    int thread_id;                  // Worker id
+    ThreadPool *pool;               // Pointer to the shared thread pool
+    server_log log;                 // Pointer to the shared server log
+    int debug_sleep;                // Debug sleep time in microseconds
+} WorkerArgs;
+
+// Global thread pool
+static ThreadPool g_pool;
+
+/**
  * Initialize the thread pool with the given queue size
  * 
  * @param pool Pointer to the ThreadPool structure
@@ -188,15 +201,51 @@ void *worker_thread(void *arg) {
 }
 
 
-// Parses command-line arguments
-void getargs(int *port, int argc, char *argv[])
-{
-    if (argc < 2) {
-        fprintf(stderr, "Usage: %s <port>\n", argv[0]);
+/**
+ * Parse command-line arguments
+ * 
+ * @param port Output: port number to listen on
+ * @param threads Output: number of worker threads to create
+ * @param queue_size Output: maximum size of the request queue
+ * @param debug_sleep Output: debug sleep time in microseconds
+ * @param argc Argument count
+ * @param argv Argument values
+ */
+void getargs(int *port, int *threads, int *queue_size, int *debug_sleep, 
+             int argc, char *argv[]) {
+    if (argc < 5) {
+        fprintf(stderr, "Usage: %s <port> <threads> <queue_size> <debug_sleep>\n", argv[0]);
+        fprintf(stderr, "  port:        Port number to listen on (> 2000)\n");
+        fprintf(stderr, "  threads:     Number of worker threads\n");
+        fprintf(stderr, "  queue_size:  Maximum size of the request queue\n");
+        fprintf(stderr, "  debug_sleep: Debug sleep time in microseconds (0 = disabled)\n");
         exit(1);
     }
+    
     *port = atoi(argv[1]);
+    *threads = atoi(argv[2]);
+    *queue_size = atoi(argv[3]);
+    *debug_sleep = atoi(argv[4]);
+    
+    // Argument validation
+    if (*port <= 2000) {
+        fprintf(stderr, "Error: Port must be greater than 2000\n");
+        exit(1);
+    }
+    if (*threads <= 0) {
+        fprintf(stderr, "Error: Number of threads must be positive\n");
+        exit(1);
+    }
+    if (*queue_size <= 0) {
+        fprintf(stderr, "Error: Queue size must be positive\n");
+        exit(1);
+    }
+    if (*debug_sleep < 0) {
+        fprintf(stderr, "Error: Debug sleep cannot be negative\n");
+        exit(1);
+    }
 }
+
 // TODO: HW3 — Initialize thread pool and request queue
 // This server currently handles all requests in the main thread.
 // You must implement a thread pool (fixed number of worker threads)
@@ -208,40 +257,48 @@ int main(int argc, char *argv[])
     server_log log = create_log();
 
     int listenfd, connfd, port, clientlen;
+    int num_threads, queue_size, debug_sleep;
     struct sockaddr_in clientaddr;
 
-    getargs(&port, argc, argv);
+    getargs(&port, &num_threads, &queue_size, &debug_sleep, argc, argv);
 
+    threadpool_init(&g_pool, queue_size);
 
+    // Allocate array for worker thread IDs
+    pthread_t *worker_threads = (pthread_t *)malloc(sizeof(pthread_t) * num_threads);
+    if (worker_threads == NULL) {
+        fprintf(stderr, "Error: Failed to allocate worker thread array\n");
+        exit(1);
+    }
+    
+    WorkerArgs *worker_args = (WorkerArgs *)malloc(sizeof(WorkerArgs) * num_threads);
+    if (worker_args == NULL) {
+        fprintf(stderr, "Error: Failed to allocate worker args array\n");
+        exit(1);
+    }
+
+    // Create worker threads
+    for (int i = 0; i < num_threads; i++) {
+        worker_args[i].thread_id = i;
+        worker_args[i].pool = &g_pool;
+        worker_args[i].log = log;
+        worker_args[i].debug_sleep = debug_sleep;
+        
+        int rc = pthread_create(&worker_threads[i], NULL, worker_thread, &worker_args[i]);
+        if (rc != 0) {
+            fprintf(stderr, "Error: Failed to create worker thread %d (error code: %d)\n", i, rc);
+            exit(1);
+        }
+    }
+    
+    printf("Server started on port %d with %d worker threads and queue size %d\n",
+           port, num_threads, queue_size);
 
     listenfd = Open_listenfd(port);
     while (1) {
         clientlen = sizeof(clientaddr);
         connfd = Accept(listenfd, (SA *)&clientaddr, (socklen_t*) &clientlen);
-
-        // TODO: HW3 — Record the request arrival time here
-
-        // DEMO PURPOSE ONLY:
-        // This is a dummy request handler that immediately processes
-        // the request in the main thread without concurrency.
-        // Replace this with logic to enqueue the connection and let
-        // a worker thread process it from the queue.
-
-        threads_stats t = malloc(sizeof(struct Threads_stats));
-        t->id = 0;             // Thread ID (placeholder)
-        t->stat_req = 0;       // Static request count
-        t->dynm_req = 0;       // Dynamic request count
-        t->total_req = 0;      // Total request count
-
-        time_stats dum;
-
-        // gettimeofday(&arrival, NULL);
-
-        // Call the request handler (immediate in main thread — DEMO ONLY)
-        requestHandle(connfd, dum, t, log);
-
-        free(t); // Cleanup
-        Close(connfd); // Close the connection
+        threadpool_enqueue(&g_pool, connfd);   
     }
 
     // Clean up the server log before exiting
