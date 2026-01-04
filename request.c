@@ -1,7 +1,8 @@
 #include "segel.h"
 #include "request.h"
 
-int append_stats(char* buf, threads_stats t_stats, time_stats tm_stats) {
+int append_stats(char *buf, threads_stats t_stats, time_stats tm_stats)
+{
     int offset = strlen(buf);
 
     offset += sprintf(buf + offset, "Stat-Req-Arrival:: %ld.%06ld\r\n",
@@ -48,7 +49,8 @@ void requestReadhdrs(rio_t *rp)
 {
     char buf[MAXLINE];
     Rio_readlineb(rp, buf, MAXLINE);
-    while (strcmp(buf, "\r\n")) {
+    while (strcmp(buf, "\r\n"))
+    {
         Rio_readlineb(rp, buf, MAXLINE);
     }
 }
@@ -56,21 +58,29 @@ void requestReadhdrs(rio_t *rp)
 int requestParseURI(char *uri, char *filename, char *cgiargs)
 {
     char *ptr;
-    if (strstr(uri, "..")) {
+    if (strstr(uri, ".."))
+    {
         sprintf(filename, "./public/home.html");
         return 1;
     }
-    if (!strstr(uri, "cgi")) {
+    if (!strstr(uri, "cgi"))
+    {
         strcpy(cgiargs, "");
         sprintf(filename, "./public/%s", uri);
-        if (uri[strlen(uri)-1] == '/') strcat(filename, "home.html");
+        if (uri[strlen(uri) - 1] == '/')
+            strcat(filename, "home.html");
         return 1;
-    } else {
+    }
+    else
+    {
         ptr = index(uri, '?');
-        if (ptr) {
-            strcpy(cgiargs, ptr+1);
+        if (ptr)
+        {
+            strcpy(cgiargs, ptr + 1);
             *ptr = '\0';
-        } else {
+        }
+        else
+        {
             strcpy(cgiargs, "");
         }
         sprintf(filename, "./public/%s", uri);
@@ -80,19 +90,26 @@ int requestParseURI(char *uri, char *filename, char *cgiargs)
 
 void requestGetFiletype(char *filename, char *filetype)
 {
-    if (strstr(filename, ".html")) strcpy(filetype, "text/html");
-    else if (strstr(filename, ".gif")) strcpy(filetype, "image/gif");
-    else if (strstr(filename, ".jpg")) strcpy(filetype, "image/jpeg");
-    else strcpy(filetype, "text/plain");
+    if (strstr(filename, ".html"))
+        strcpy(filetype, "text/html");
+    else if (strstr(filename, ".gif"))
+        strcpy(filetype, "image/gif");
+    else if (strstr(filename, ".jpg"))
+        strcpy(filetype, "image/jpeg");
+    else
+        strcpy(filetype, "text/plain");
 }
 
-char* requestPrepareDynamic(char *filename, char *cgiargs, int *out_len) {
+char *requestPrepareDynamic(char *filename, char *cgiargs, int *out_len)
+{
     char *emptylist[] = {NULL};
     int p[2];
-    if (pipe(p) < 0) return NULL;
+    if (pipe(p) < 0)
+        return NULL;
 
     pid_t pid = Fork();
-    if (pid == 0) {
+    if (pid == 0)
+    {
         /* Child */
         Close(p[0]);
         Setenv("QUERY_STRING", cgiargs, 1);
@@ -103,7 +120,8 @@ char* requestPrepareDynamic(char *filename, char *cgiargs, int *out_len) {
     Close(p[1]);
     char *body = malloc(MAXBUF);
     int total_read = 0, n;
-    while ((n = Rio_readn(p[0], body + total_read, MAXBUF - total_read)) > 0) {
+    while ((n = Rio_readn(p[0], body + total_read, MAXBUF - total_read)) > 0)
+    {
         total_read += n;
     }
     WaitPid(pid, NULL, 0);
@@ -112,15 +130,16 @@ char* requestPrepareDynamic(char *filename, char *cgiargs, int *out_len) {
     return body;
 }
 
-void* requestPrepareStatic(char *filename, int filesize)
+void *requestPrepareStatic(char *filename, int filesize)
 {
     int srcfd = Open(filename, O_RDONLY, 0);
     char *body = malloc(filesize);
-    if (body) {
+    if (body)
+    {
         Rio_readn(srcfd, body, filesize);
     }
     Close(srcfd);
-    return (void*)body;
+    return (void *)body;
 }
 
 void requestHandle(int fd, time_stats tm_stats, threads_stats t_stats, server_log log)
@@ -135,24 +154,36 @@ void requestHandle(int fd, time_stats tm_stats, threads_stats t_stats, server_lo
     int body_len = 0;
     char resp_headers[MAXBUF];
 
+    // Increment total request count for every request (including errors)
+    t_stats->total_req++;
+
     Rio_readinitb(&rio, fd);
     Rio_readlineb(&rio, buf, MAXLINE);
     sscanf(buf, "%s %s %s", method, uri, version);
 
-    if (strcasecmp(method, "GET") == 0) {
+    if (strcasecmp(method, "GET") == 0)
+    {
         requestReadhdrs(&rio);
         is_static = requestParseURI(uri, filename, cgiargs);
 
-        if (stat(filename, &sbuf) < 0) {
+        if (stat(filename, &sbuf) < 0)
+        {
+            // 404 error - do NOT increment stat_req or dynm_req (total_req already incremented)
             requestError(fd, filename, "404", "Not found", "OS-HW3 Server could not find this file", tm_stats, t_stats);
             return;
         }
 
-        if (is_static) {
-            if (!(S_ISREG(sbuf.st_mode)) || !(S_IRUSR & sbuf.st_mode)) {
+        if (is_static)
+        {
+            if (!(S_ISREG(sbuf.st_mode)) || !(S_IRUSR & sbuf.st_mode))
+            {
+                // 403 error - do NOT increment stat_req (total_req already incremented)
                 requestError(fd, filename, "403", "Forbidden", "OS-HW3 Server could not read this file", tm_stats, t_stats);
                 return;
             }
+            // Valid static request - increment stat_req counter
+            t_stats->stat_req++;
+
             requestGetFiletype(filename, filetype);
             body_len = sbuf.st_size;
             body_content = requestPrepareStatic(filename, body_len);
@@ -162,24 +193,39 @@ void requestHandle(int fd, time_stats tm_stats, threads_stats t_stats, server_lo
             sprintf(resp_headers + strlen(resp_headers), "Server: OS-HW3 Web Server\r\n");
             sprintf(resp_headers + strlen(resp_headers), "Content-Length: %d\r\n", body_len);
             sprintf(resp_headers + strlen(resp_headers), "Content-Type: %s\r\n", filetype);
-        } else {
-            if (!(S_ISREG(sbuf.st_mode)) || !(S_IXUSR & sbuf.st_mode)) {
+        }
+        else
+        {
+            if (!(S_ISREG(sbuf.st_mode)) || !(S_IXUSR & sbuf.st_mode))
+            {
+                // 403 error - do NOT increment dynm_req (total_req already incremented)
                 requestError(fd, filename, "403", "Forbidden", "OS-HW3 Server could not run this CGI program", tm_stats, t_stats);
                 return;
             }
+            // Valid dynamic request - increment dynm_req counter
+            t_stats->dynm_req++;
+
             body_content = requestPrepareDynamic(filename, cgiargs, &body_len);
 
             sprintf(resp_headers, "HTTP/1.0 200 OK\r\n");
             sprintf(resp_headers + strlen(resp_headers), "Server: OS-HW3 Web Server\r\n");
         }
-    } else if (strcasecmp(method, "POST") == 0) {
-        body_len = get_log(log, (char**)&body_content);
+    }
+    else if (strcasecmp(method, "POST") == 0)
+    {
+        // Valid POST request - increment post_req counter
+        t_stats->post_req++;
+
+        body_len = get_log(log, (char **)&body_content);
 
         sprintf(resp_headers, "HTTP/1.0 200 OK\r\n");
         sprintf(resp_headers + strlen(resp_headers), "Server: OS-HW3 Web Server\r\n");
         sprintf(resp_headers + strlen(resp_headers), "Content-Length: %d\r\n", body_len);
         sprintf(resp_headers + strlen(resp_headers), "Content-Type: text/plain\r\n");
-    } else {
+    }
+    else
+    {
+        // 501 error - do NOT increment any specific counter (total_req already incremented)
         requestError(fd, method, "501", "Not Implemented", "OS-HW3 Server does not implement this method", tm_stats, t_stats);
         return;
     }
@@ -188,7 +234,8 @@ void requestHandle(int fd, time_stats tm_stats, threads_stats t_stats, server_lo
     Rio_writen(fd, resp_headers, total_header_len);
     Rio_writen(fd, body_content, body_len);
 
-    if (body_content) {
+    if (body_content)
+    {
         free(body_content);
     }
 }
