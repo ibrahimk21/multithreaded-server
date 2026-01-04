@@ -301,8 +301,18 @@ int main(int argc, char *argv[])
         threadpool_enqueue(&g_pool, connfd);   
     }
 
-    // Clean up the server log before exiting
+    // Wait for all worker threads to finish (in practice, server runs forever)
+    for (int i = 0; i < num_threads; i++) {
+        pthread_join(worker_threads[i], NULL);
+    }
+    
+    free(worker_threads);
+    free(worker_args);
+    
+    // Destroy thread pool
+    threadpool_destroy(&g_pool);
+
     destroy_log(log);
 
-    // TODO: HW3 — Add cleanup code for thread pool and queue
+    return 0;
 }
