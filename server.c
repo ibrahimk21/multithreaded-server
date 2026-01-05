@@ -219,7 +219,7 @@ void *worker_thread(void *arg)
         memset(&tm_stats.log_exit, 0, sizeof(struct timeval));
 
         // Step 4: Process the request
-        requestHandle(job.connfd, tm_stats, t_stats, log);
+        requestHandle(job.connfd, &tm_stats, t_stats, log);
 
         // Step 5: Close the connection
         Close(job.connfd);
@@ -288,14 +288,15 @@ void getargs(int *port, int *threads, int *queue_size, int *debug_sleep,
 
 int main(int argc, char *argv[])
 {
-    // Create the global server log
-    server_log log = create_log();
-
     int listenfd, connfd, port, clientlen;
     int num_threads, queue_size, debug_sleep;
     struct sockaddr_in clientaddr;
 
     getargs(&port, &num_threads, &queue_size, &debug_sleep, argc, argv);
+
+    // Create and configure the server log
+    server_log log = create_log();
+    set_log_debug_sleep(log, debug_sleep);
 
     threadpool_init(&g_pool, queue_size);
 

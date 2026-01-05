@@ -1,18 +1,18 @@
 #include "segel.h"
 #include "request.h"
 
-int append_stats(char *buf, threads_stats t_stats, time_stats tm_stats)
+int append_stats(char *buf, threads_stats t_stats, time_stats *tm_stats)
 {
     int offset = strlen(buf);
 
     offset += sprintf(buf + offset, "Stat-Req-Arrival:: %ld.%06ld\r\n",
-                      tm_stats.task_arrival.tv_sec, tm_stats.task_arrival.tv_usec);
+                      tm_stats->task_arrival.tv_sec, tm_stats->task_arrival.tv_usec);
     offset += sprintf(buf + offset, "Stat-Req-Dispatch:: %ld.%06ld\r\n",
-                      tm_stats.task_dispatch.tv_sec, tm_stats.task_dispatch.tv_usec);
+                      tm_stats->task_dispatch.tv_sec, tm_stats->task_dispatch.tv_usec);
     offset += sprintf(buf + offset, "Stat-Log-Arrival:: %ld.%06ld\r\n",
-                      tm_stats.log_enter.tv_sec, tm_stats.log_enter.tv_usec);
+                      tm_stats->log_enter.tv_sec, tm_stats->log_enter.tv_usec);
     offset += sprintf(buf + offset, "Stat-Log-Dispatch:: %ld.%06ld\r\n",
-                      tm_stats.log_exit.tv_sec, tm_stats.log_exit.tv_usec);
+                      tm_stats->log_exit.tv_sec, tm_stats->log_exit.tv_usec);
 
     offset += sprintf(buf + offset, "Stat-Thread-Id:: %d\r\n", t_stats->id);
     offset += sprintf(buf + offset, "Stat-Thread-Count:: %d\r\n", t_stats->total_req);
@@ -22,7 +22,7 @@ int append_stats(char *buf, threads_stats t_stats, time_stats tm_stats)
     return offset;
 }
 
-void requestError(int fd, char *cause, char *errnum, char *shortmsg, char *longmsg, time_stats tm_stats, threads_stats t_stats)
+void requestError(int fd, char *cause, char *errnum, char *shortmsg, char *longmsg, time_stats *tm_stats, threads_stats t_stats)
 {
     char buf[MAXLINE], body[MAXBUF];
 
@@ -142,7 +142,7 @@ void *requestPrepareStatic(char *filename, int filesize)
     return (void *)body;
 }
 
-void requestHandle(int fd, time_stats tm_stats, threads_stats t_stats, server_log log)
+void requestHandle(int fd, time_stats *tm_stats, threads_stats t_stats, server_log log)
 {
     int is_static = 0;
     struct stat sbuf;
@@ -168,7 +168,6 @@ void requestHandle(int fd, time_stats tm_stats, threads_stats t_stats, server_lo
 
         if (stat(filename, &sbuf) < 0)
         {
-            // 404 error - do NOT increment stat_req or dynm_req (total_req already incremented)
             requestError(fd, filename, "404", "Not found", "OS-HW3 Server could not find this file", tm_stats, t_stats);
             return;
         }
@@ -177,18 +176,15 @@ void requestHandle(int fd, time_stats tm_stats, threads_stats t_stats, server_lo
         {
             if (!(S_ISREG(sbuf.st_mode)) || !(S_IRUSR & sbuf.st_mode))
             {
-                // 403 error - do NOT increment stat_req (total_req already incremented)
                 requestError(fd, filename, "403", "Forbidden", "OS-HW3 Server could not read this file", tm_stats, t_stats);
                 return;
             }
-            // Valid static request - increment stat_req counter
             t_stats->stat_req++;
 
             requestGetFiletype(filename, filetype);
             body_len = sbuf.st_size;
             body_content = requestPrepareStatic(filename, body_len);
 
-            // Fixed Content-Length format string and sprintf overlap
             sprintf(resp_headers, "HTTP/1.0 200 OK\r\n");
             sprintf(resp_headers + strlen(resp_headers), "Server: OS-HW3 Web Server\r\n");
             sprintf(resp_headers + strlen(resp_headers), "Content-Length: %d\r\n", body_len);
@@ -198,11 +194,9 @@ void requestHandle(int fd, time_stats tm_stats, threads_stats t_stats, server_lo
         {
             if (!(S_ISREG(sbuf.st_mode)) || !(S_IXUSR & sbuf.st_mode))
             {
-                // 403 error - do NOT increment dynm_req (total_req already incremented)
                 requestError(fd, filename, "403", "Forbidden", "OS-HW3 Server could not run this CGI program", tm_stats, t_stats);
                 return;
             }
-            // Valid dynamic request - increment dynm_req counter
             t_stats->dynm_req++;
 
             body_content = requestPrepareDynamic(filename, cgiargs, &body_len);
@@ -210,13 +204,23 @@ void requestHandle(int fd, time_stats tm_stats, threads_stats t_stats, server_lo
             sprintf(resp_headers, "HTTP/1.0 200 OK\r\n");
             sprintf(resp_headers + strlen(resp_headers), "Server: OS-HW3 Web Server\r\n");
         }
+
+        // Log entry for valid GET requests: capture timing and append to log
+        char log_entry[MAXBUF];
+        log_entry[0] = '\0';
+        gettimeofday(&tm_stats->log_enter, NULL);
+        int entry_len = append_stats(log_entry, t_stats, tm_stats);
+        add_to_log(log, log_entry, entry_len);
+        gettimeofday(&tm_stats->log_exit, NULL);
     }
     else if (strcasecmp(method, "POST") == 0)
     {
-        // Valid POST request - increment post_req counter
         t_stats->post_req++;
 
+        // POST reads the log (reader operation)
+        gettimeofday(&tm_stats->log_enter, NULL);
         body_len = get_log(log, (char **)&body_content);
+        gettimeofday(&tm_stats->log_exit, NULL);
 
         sprintf(resp_headers, "HTTP/1.0 200 OK\r\n");
         sprintf(resp_headers + strlen(resp_headers), "Server: OS-HW3 Web Server\r\n");
@@ -225,11 +229,10 @@ void requestHandle(int fd, time_stats tm_stats, threads_stats t_stats, server_lo
     }
     else
     {
-        // 501 error - do NOT increment any specific counter (total_req already incremented)
         requestError(fd, method, "501", "Not Implemented", "OS-HW3 Server does not implement this method", tm_stats, t_stats);
         return;
     }
-    // --- SEND ---
+
     int total_header_len = append_stats(resp_headers, t_stats, tm_stats);
     Rio_writen(fd, resp_headers, total_header_len);
     Rio_writen(fd, body_content, body_len);
