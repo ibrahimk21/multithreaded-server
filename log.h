@@ -1,28 +1,27 @@
 #ifndef SERVER_LOG_H
 #define SERVER_LOG_H
 
-// TODO:
-// Implement a thread-safe server log system.
-// - The log should support concurrent access from multiple threads.
-// - You must implement a multiple-readers/single-writer synchronization model.
-// - Writers must have priority over readers.
-//   This means that if a writer is waiting, new readers should be blocked until the writer is done.
-// - Use appropriate synchronization primitives (e.g., pthread mutexes and condition variables).
-// - The log should allow appending entries and returning the full log content.
+/*
+ * Thread-safe server log with reader-writer synchronization.
+ * 
+ * Implements writer priority: if writers are waiting, new readers block.
+ * - GET requests are writers (append entries)
+ * - POST requests are readers (retrieve log contents)
+ */
 
-typedef struct Server_Log* server_log;
+typedef struct Server_Log *server_log;
 
-// Creates a new server log instance
+// Create and destroy
 server_log create_log();
-
-// Destroys and frees the log
 void destroy_log(server_log log);
 
-// Returns the log contents as a string (null-terminated)
-// NOTE: caller is responsible for freeing dst
-int get_log(server_log log, char** dst);
+// Set debug sleep (seconds) for writer critical section
+void set_log_debug_sleep(server_log log, int seconds);
 
-// Appends a new entry to the log
-void add_to_log(server_log log, const char* data, int data_len);
+// Read the entire log (caller frees dst). Returns length.
+int get_log(server_log log, char **dst);
+
+// Append data to the log
+void add_to_log(server_log log, const char *data, int data_len);
 
 #endif // SERVER_LOG_H
