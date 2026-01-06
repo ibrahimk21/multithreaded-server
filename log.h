@@ -3,7 +3,7 @@
 
 /*
  * Thread-safe server log with reader-writer synchronization.
- * 
+ *
  * Implements writer priority: if writers are waiting, new readers block.
  * - GET requests are writers (append entries)
  * - POST requests are readers (retrieve log contents)
