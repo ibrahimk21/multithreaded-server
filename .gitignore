@@ -32,3 +32,5 @@ Thumbs.db
 _MACOSX/
 
 output.*/
+
+public/

@@ -140,6 +140,13 @@ int get_log(server_log log, char **dst)
     }
 
     read_lock(log);
+
+    // Debug sleep inside reading critical section
+    if (log->debug_sleep > 0)
+    {
+        sleep(log->debug_sleep);
+    }
+
     int len = log->size;
     *dst = malloc(len + 1);
     if (*dst)
@@ -159,7 +166,7 @@ void add_to_log(server_log log, const char *data, int data_len)
 
     write_lock(log);
 
-    // Debug sleep inside critical section
+    // Debug sleep inside writing critical section
     if (log->debug_sleep > 0)
     {
         sleep(log->debug_sleep);
