@@ -318,7 +318,7 @@ int main(int argc, char *argv[])
     // Create worker threads
     for (int i = 0; i < num_threads; i++)
     {
-        worker_args[i].thread_id = i;
+        worker_args[i].thread_id = i + 1;
         worker_args[i].pool = &g_pool;
         worker_args[i].log = log;
         worker_args[i].debug_sleep = debug_sleep;
