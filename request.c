@@ -1,5 +1,9 @@
+#define _GNU_SOURCE // for pipe2()
 #include "segel.h"
 #include "request.h"
+
+// Client sockets are read and written with the lowercase rio_* functions:
+// the Rio_* wrappers exit() on error, so one client hanging up would stop the whole server.
 
 int append_stats(char *buf, threads_stats t_stats, time_stats *tm_stats)
 {
@@ -41,18 +45,21 @@ void requestError(int fd, char *cause, char *errnum, char *shortmsg, char *longm
     // For error cases, we still append stats using the provided tm_stats
     int buf_len = append_stats(buf, t_stats, tm_stats);
 
-    Rio_writen(fd, buf, buf_len);
-    Rio_writen(fd, body, strlen(body));
+    // A failed write only means this client is gone
+    rio_writen(fd, buf, buf_len);
+    rio_writen(fd, body, strlen(body));
 }
 
-void requestReadhdrs(rio_t *rp)
+// Returns 0 after the blank line, -1 if the connection ended or failed before it
+int requestReadhdrs(rio_t *rp)
 {
     char buf[MAXLINE];
-    Rio_readlineb(rp, buf, MAXLINE);
-    while (strcmp(buf, "\r\n"))
+    do
     {
-        Rio_readlineb(rp, buf, MAXLINE);
-    }
+        if (rio_readlineb(rp, buf, MAXLINE) <= 0)
+            return -1;
+    } while (strcmp(buf, "\r\n"));
+    return 0;
 }
 
 int requestParseURI(char *uri, char *filename, char *cgiargs)
@@ -104,7 +111,8 @@ char *requestPrepareDynamic(char *filename, char *cgiargs, int *out_len)
 {
     char *emptylist[] = {NULL};
     int p[2];
-    if (pipe(p) < 0)
+    // Close-on-exec, so a CGI program started by another thread cannot keep this pipe open
+    if (pipe2(p, O_CLOEXEC) < 0)
         return NULL;
 
     pid_t pid = Fork();
@@ -113,7 +121,8 @@ char *requestPrepareDynamic(char *filename, char *cgiargs, int *out_len)
         /* Child */
         Close(p[0]);
         Setenv("QUERY_STRING", cgiargs, 1);
-        Dup2(p[1], STDOUT_FILENO);
+        signal(SIGPIPE, SIG_DFL); // the server ignores it, the CGI program should not
+        Dup2(p[1], STDOUT_FILENO); // the copy stays open across execve
         Execve(filename, emptylist, environ);
         exit(0);
     }
@@ -158,12 +167,14 @@ void requestHandle(int fd, time_stats *tm_stats, threads_stats t_stats, server_l
     t_stats->total_req++;
 
     Rio_readinitb(&rio, fd);
-    Rio_readlineb(&rio, buf, MAXLINE);
+    if (rio_readlineb(&rio, buf, MAXLINE) <= 0)
+        return; // closed without sending anything
     sscanf(buf, "%s %s %s", method, uri, version);
 
     if (strcasecmp(method, "GET") == 0)
     {
-        requestReadhdrs(&rio);
+        if (requestReadhdrs(&rio) < 0)
+            return; // incomplete request: drop it
         is_static = requestParseURI(uri, filename, cgiargs);
 
         if (stat(filename, &sbuf) < 0)
@@ -234,8 +245,8 @@ void requestHandle(int fd, time_stats *tm_stats, threads_stats t_stats, server_l
     }
 
     int total_header_len = append_stats(resp_headers, t_stats, tm_stats);
-    Rio_writen(fd, resp_headers, total_header_len);
-    Rio_writen(fd, body_content, body_len);
+    rio_writen(fd, resp_headers, total_header_len);
+    rio_writen(fd, body_content, body_len);
 
     if (body_content)
     {

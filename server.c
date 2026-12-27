@@ -1,3 +1,4 @@
+#define _GNU_SOURCE // for accept4()
 #include "segel.h"
 #include "request.h"
 #include "log.h"
@@ -294,6 +295,9 @@ int main(int argc, char *argv[])
 
     getargs(&port, &num_threads, &queue_size, &debug_sleep, argc, argv);
 
+    // Writing to a client that hung up must return an error, not kill the server
+    signal(SIGPIPE, SIG_IGN);
+
     // Create and configure the server log
     server_log log = create_log();
     set_log_debug_sleep(log, debug_sleep);
@@ -335,10 +339,16 @@ int main(int argc, char *argv[])
            port, num_threads, queue_size);
 
     listenfd = Open_listenfd(port);
+    // CGI programs must not inherit the server's sockets, or a connection
+    // stays open until they exit
+    fcntl(listenfd, F_SETFD, FD_CLOEXEC);
     while (1)
     {
         clientlen = sizeof(clientaddr);
-        connfd = Accept(listenfd, (SA *)&clientaddr, (socklen_t *)&clientlen);
+        // accept4 sets close-on-exec atomically: a worker may fork at any moment
+        connfd = accept4(listenfd, (SA *)&clientaddr, (socklen_t *)&clientlen, SOCK_CLOEXEC);
+        if (connfd < 0)
+            unix_error("Accept error");
 
         // Capture arrival time immediately after accepting the connection
         job_t job;
