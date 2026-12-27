@@ -1,0 +1,539 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.7cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,xcolor,enumitem,parskip}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric}
+\pagestyle{empty}
+\setlength{\parskip}{3pt plus 1pt}
+\setlist[itemize]{leftmargin=*,itemsep=1pt,topsep=2pt,parsep=0pt}
+
+% ---------- colours (each has one meaning) ----------
+\definecolor{ink}{RGB}{31,41,55}
+\definecolor{corefill}{RGB}{219,234,254}\definecolor{coreline}{RGB}{37,99,235}
+\definecolor{shfill}{RGB}{254,243,199}\definecolor{shline}{RGB}{180,100,10}
+\definecolor{stfill}{RGB}{220,252,231}\definecolor{stline}{RGB}{22,130,60}
+\definecolor{exfill}{RGB}{243,244,246}\definecolor{exline}{RGB}{107,114,128}
+\definecolor{errfill}{RGB}{254,226,226}\definecolor{errline}{RGB}{200,40,40}
+
+% ---------- TikZ styles ----------
+\tikzset{
+  box/.style={rounded corners=3pt, draw, line width=0.6pt, align=center,
+              font=\footnotesize, inner sep=3pt, text=ink},
+  core/.style={box, fill=corefill, draw=coreline},
+  shared/.style={box, fill=shfill, draw=shline},
+  store/.style={box, fill=stfill, draw=stline},
+  ext/.style={box, fill=exfill, draw=exline},
+  err/.style={box, fill=errfill, draw=errline},
+  dec/.style={diamond, draw=coreline, fill=white, line width=0.6pt, aspect=2.6, align=center,
+              font=\footnotesize, inner sep=1pt, text=ink},
+  flow/.style={-{Stealth[length=5pt,width=4pt]}, line width=0.7pt, draw=ink},
+  ret/.style={flow, dash pattern=on 3pt off 2pt},
+  lab/.style={font=\footnotesize, text=ink, inner sep=1.5pt},
+  region/.style={rounded corners=4pt, dashed, line width=0.7pt},
+  fr/.style={draw=exline, line width=0.5pt},
+  tab/.style={font=\footnotesize\bfseries, text=ink, fill=white, draw=exline, line width=0.5pt,
+              inner sep=2.5pt, anchor=north west},
+  life/.style={dash pattern=on 2pt off 2pt, draw=exline, line width=0.5pt},
+  badge/.style={circle, fill=ink, text=white, font=\bfseries\scriptsize, inner sep=0pt, minimum size=11pt},
+}
+
+% sequence-diagram message: [style]{y}{x from}{x to}{label}
+\newcommand{\msg}[5][flow]{\draw[#1] (#3,#2) -- node[above=1pt,lab,fill=white,midway]{#5} (#4,#2);}
+% legend entry: {x}{y}{fill}{line}{text}
+\newcommand{\key}[5]{\draw[fill=#3, draw=#4, rounded corners=1.5pt] (#1,#2-0.15) rectangle (#1+0.4,#2+0.15);
+  \node[lab, anchor=west] at (#1+0.45,#2) {#5};}
+
+\newcommand{\figtitle}[1]{\par\noindent{\small\textbf{#1}}\par\vspace{2pt}}
+\newcommand{\step}[1]{\tikz[baseline=(b.base)]\node[badge](b){#1};}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\begin{document}
+\hyphenpenalty=2000
+
+\noindent{\Large\textbf{Multithreaded Web Server}}\hfill{\large Architecture overview}\par
+\vspace{2pt}\hrule\vspace{5pt}
+
+\noindent A small HTTP server written in C for Linux with POSIX threads. One master thread accepts connections
+and places them in a bounded queue; a fixed pool of worker threads serves them (static files and CGI programs)
+and records statistics in a shared log protected by a reader--writer lock. Built as an operating-systems course
+assignment.
+
+% =====================================================================
+\figtitle{Figure 1. What are the main parts, and how do they work together?}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+% process frame
+\node[region, draw=coreline, fill=corefill!25, minimum width=10.9cm, minimum height=9.3cm,
+      anchor=south west] at (3.15,0.9) {};
+\node[lab, anchor=south west, align=left] at (3.3,1.05) {\textbf{Server process}\\
+  \code{./server <port> <threads>}\\ \code{~~<queue\_size> <debug\_sleep>}};
+
+% outside, left
+\node[ext, text width=2.0cm, minimum height=1.2cm] (cli) at (1.1,8.4)
+  {\textbf{Clients}\\ browser, curl,\\ \code{client}};
+\node[ext, text width=2.0cm, minimum height=1.5cm] (lsn) at (1.1,5.6)
+  {\textbf{Listen socket}\\ kernel backlog\\ (1024)};
+
+% master
+\node[core, text width=2.0cm, minimum height=2.6cm] (mst) at (4.6,5.6)
+  {\textbf{Master thread}\\[2pt] \code{main()}\\[2pt] accept,\\ timestamp,\\ enqueue};
+
+% queue
+\node[shared, minimum width=2.9cm, minimum height=3.1cm] (q) at (8.05,5.6) {};
+\node[lab] at (8.05,6.8) {\textbf{Request queue}};
+\node[lab] at (8.05,6.35) {bounded FIFO};
+\foreach \i/\f in {0/shline!55,1/shline!55,2/shline!55,3/white,4/white}{
+  \draw[draw=shline, fill=\f] (6.9+0.46*\i,5.25) rectangle ++(0.46,0.5);}
+\node[lab] at (8.05,4.75) {1 mutex};
+\node[lab] at (8.05,4.35) {2 condition vars};
+
+% workers
+\node[core, text width=2.3cm, minimum height=0.8cm] (w1) at (12.2,7.0) {\textbf{Worker 1}};
+\node[core, text width=2.3cm, minimum height=0.8cm] (w2) at (12.2,5.6) {\textbf{Worker 2}};
+\node[lab] at (12.2,4.9) {$\vdots$};
+\node[core, text width=2.3cm, minimum height=0.8cm] (wn) at (12.2,4.1) {\textbf{Worker} $N$};
+\draw[coreline, rounded corners=4pt, line width=0.7pt] (10.7,3.5) rectangle (13.7,8.6);
+\node[lab, align=center] at (12.2,8.1) {\textbf{Thread pool}\\ each runs \code{requestHandle}};
+
+% log
+\node[shared, text width=5.0cm, minimum height=1.3cm] (log) at (11.0,1.85)
+  {\textbf{Server log} (\code{log.c})\\ growing buffer in memory\\ reader--writer lock, writers first};
+
+% outside, right
+\node[store, text width=2.3cm, minimum height=1.3cm] (pub) at (16.0,7.4)
+  {\textbf{\code{public/}}\\ HTML, images,\\ CGI programs};
+\node[ext, text width=2.3cm, minimum height=1.3cm] (cgi) at (16.0,4.6)
+  {\textbf{CGI process}\\ forked for each\\ dynamic request};
+
+% arrows
+\draw[flow] (cli) -- node[right=2pt,lab]{connect} (lsn);
+\draw[flow] (lsn) -- (mst);
+\draw[flow] (mst) -- (q);
+\draw[flow] (q.east) -- (10.7,5.6);
+\draw[flow] (13.7,7.4) -- node[above,lab]{read} (pub.west);
+\draw[flow] (13.7,4.9) -- node[above,lab]{fork} (cgi.west |- 0,4.9);
+\draw[ret]  (cgi.west |- 0,4.25) -- node[below,lab]{stdout} (13.7,4.25);
+\draw[flow] (12.2,3.5) -- node[right=3pt,lab,align=left]{GET: append\\ POST: read} (12.2,2.5);
+\draw[ret]  (13.3,8.6) -- (13.3,10.65) -- node[above,lab,pos=0.5]{HTTP response with statistics headers}
+  (1.1,10.65) -- (cli.north);
+
+% badges
+\node[badge] at (0.62,7.15) {1};
+\node[badge] at (2.55,5.95) {2};
+\node[badge] at (6.25,5.95) {3};
+\node[badge] at (10.25,5.95) {4};
+\node[badge] at (14.25,8.05) {5};
+\node[badge] at (11.75,2.95) {6};
+\node[badge] at (3.1,10.98) {7};
+
+% legend
+\key{0}{0.35}{corefill}{coreline}{thread}
+\key{2.4}{0.35}{shfill}{shline}{shared data (locked)}
+\key{6.7}{0.35}{stfill}{stline}{files}
+\key{8.6}{0.35}{exfill}{exline}{outside the server process}
+\node[badge] at (13.6,0.35) {n};
+\node[lab, anchor=west] at (13.85,0.35) {order of a request};
+\end{tikzpicture}
+\end{center}
+{\small\textbf{Reading the figure.} Follow the numbers 1--7. The master only accepts and enqueues; all request
+work happens in the workers. The queue and the log are the only data that threads share, and each has its own lock.
+\textbf{CGI} (Common Gateway Interface): the server runs a separate program and sends its output to the client.
+
+\textbf{Key design decisions}
+\begin{itemize}
+\item Fixed pool: \code{threads} workers are created once at start, so no thread is created per request.
+\item Bounded queue: a full queue blocks the master (back-pressure). A full queue drops nothing.
+\item A client that hangs up loses only its own connection: \code{SIGPIPE} is ignored and socket errors are not fatal.
+\item CGI programs inherit none of the server's sockets (close-on-exec), so replies end without waiting for them.
+\item No busy-waiting: idle workers and a blocked master sleep on condition variables.
+\item Per-thread counters need no lock: each worker updates only its own.
+\item GET requests \emph{write} to the log and POST requests \emph{read} it; waiting writers go before new readers.
+\end{itemize}}
+
+\newpage
+% =====================================================================
+\figtitle{Figure 2. What happens during one GET request?}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\def\xC{0.9}\def\xM{3.3}\def\xQ{5.8}\def\xW{9.0}\def\xF{12.0}\def\xG{14.2}\def\xL{16.5}
+% alt frame
+\draw[fr] (5.0,-7.15) rectangle (17.45,-10.35);
+\draw[fr, dashed] (5.0,-8.35) -- (17.45,-8.35);
+\node[tab] at (5.0,-7.15) {static file};
+\node[tab] at (5.0,-8.35) {CGI program (URI contains ``cgi'')};
+% lifelines
+\foreach \x in {\xC,\xM,\xQ,\xW,\xF,\xG,\xL}{\draw[life] (\x,-0.4) -- (\x,-13.1);}
+% headers
+\node[ext, minimum width=1.5cm, minimum height=0.9cm] at (\xC,0) {\textbf{Client}};
+\node[core, minimum width=1.9cm, minimum height=0.9cm] at (\xM,0) {\textbf{Master}\\ thread};
+\node[shared, minimum width=1.9cm, minimum height=0.9cm] at (\xQ,0) {\textbf{Queue}};
+\node[core, minimum width=1.9cm, minimum height=0.9cm] at (\xW,0) {\textbf{Worker}\\ thread};
+\node[store, minimum width=1.7cm, minimum height=0.9cm] at (\xF,0) {\code{public/}};
+\node[ext, minimum width=1.7cm, minimum height=0.9cm] at (\xG,0) {\textbf{CGI}\\ child};
+\node[shared, minimum width=1.7cm, minimum height=0.9cm] at (\xL,0) {\textbf{Server}\\ log};
+
+\msg{-1.2}{\xC}{\xM}{\textbf{1}\ connect}
+\node[ext, fill=white] at (\xM,-1.95) {\textbf{2}\ \code{accept4()},\\ save \emph{arrival} time};
+\msg{-3.0}{\xM}{\xQ}{\textbf{3}\ enqueue}
+\node[lab, text=errline, anchor=west] at (\xQ+0.15,-3.0) {master waits if full};
+\msg[ret]{-3.8}{\xQ}{\xW}{\textbf{4}\ dequeue: connfd + arrival}
+\node[ext, fill=white] at (\xW,-4.65) {\textbf{5}\ save \emph{dispatch} time\\ (+ optional debug sleep)};
+\msg{-5.65}{\xC}{\xW}{\textbf{6}\ request line and headers, read by the worker}
+\msg{-6.55}{\xW}{\xF}{\textbf{7}\ \code{stat()} the path}
+% static
+\msg{-7.9}{\xW}{\xF}{\textbf{8}\ read whole file}
+% dynamic
+\msg{-9.3}{\xW}{\xG}{\textbf{8}\ \code{pipe2}, \code{fork}, \code{execve}}
+\msg[ret]{-10.1}{\xG}{\xW}{\textbf{9}\ stdout until EOF, then \code{waitpid}}
+% log
+\node[lab, anchor=east] at (\xW-0.15,-10.75) {\emph{log-enter} time};
+\msg{-11.2}{\xW}{\xL}{\textbf{10}\ \code{add\_to\_log} this request's statistics (write lock)}
+\node[lab, anchor=east] at (\xW-0.15,-11.45) {\emph{log-exit} time};
+\msg[ret]{-12.05}{\xW}{\xC}{\textbf{11}\ headers + statistics + body}
+\msg[ret]{-12.75}{\xW}{\xC}{\textbf{12}\ \code{close(connfd)}; back to step 4}
+\end{tikzpicture}
+\end{center}
+{\small Solid arrows are calls or sends, dashed arrows are results and replies. If the path is missing (404) or not
+permitted (403), the worker replies right after step 7 or after its permission check, and writes nothing to the log. A client that disconnects before the blank line is dropped, and a
+failed send is ignored.}
+
+\vspace{6pt}
+% =====================================================================
+\figtitle{Figure 3. How does the bounded queue pass work from the master to the workers?}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+% ring of 8 slots, centre (8.6,0)
+\begin{scope}[shift={(8.3,0)}]
+\foreach \i/\f in {0/white,1/white,2/shfill,3/shfill,4/shfill,5/white,6/white,7/white}{
+  \pgfmathsetmacro{\a}{112.5-45*\i}
+  \draw[draw=shline, line width=0.7pt, fill=\f]
+    (\a-22.5:1.0) -- (\a-22.5:1.8) arc (\a-22.5:\a+22.5:1.8) -- (\a+22.5:1.0) arc (\a+22.5:\a-22.5:1.0) -- cycle;
+  \node[lab] at (\a:1.4) {\i};}
+\node[lab, align=center] at (0,0) {\code{count}\\ $=3$};
+% head at slot 2, tail at slot 5
+\draw[flow] (22.5:2.25) node[right,lab,align=left]{\code{head} $=2$\\ next to take} -- (22.5:1.85);
+\draw[flow] (-112.5:2.45) node[below,lab]{\code{tail} $=5$, next free slot} -- (-112.5:1.85);
+\end{scope}
+
+% producer
+\node[core, text width=4.4cm, align=left] (prod) at (2.4,0)
+  {\centerline{\textbf{Master (producer)}}
+   \medskip
+   \code{lock(\&lock)}\\
+   \code{while count == size:}\\
+   \quad\code{wait(not\_full)}\\
+   \code{buffer[tail] = job}\\
+   \code{tail = (tail+1) \% size}\\
+   \code{count++}\\
+   \code{signal(not\_empty)}\\
+   \code{unlock(\&lock)}};
+% consumer
+\node[core, text width=4.4cm, align=left] (cons) at (14.9,0)
+  {\centerline{\textbf{Worker (consumer)}}
+   \medskip
+   \code{lock(\&lock)}\\
+   \code{while count == 0:}\\
+   \quad\code{wait(not\_empty)}\\
+   \code{job = buffer[head]}\\
+   \code{head = (head+1) \% size}\\
+   \code{count-{}-}\\
+   \code{signal(not\_full)}\\
+   \code{unlock(\&lock)}};
+
+\draw[ret] (prod.north) .. controls +(0,1.3) and +(0,1.3) .. node[above,lab,pos=0.5]
+  {\code{not\_empty}: ``there is work'', wakes a worker} (cons.north);
+\draw[ret] (cons.south) .. controls +(0,-1.6) and +(0,-1.6) .. node[below,lab,pos=0.5]
+  {\code{not\_full}: ``there is room'', wakes the master} (prod.south);
+\end{tikzpicture}
+\end{center}
+{\small Example with \code{queue\_size} $=8$ (shaded slots hold waiting jobs). A job is
+\code{\{connfd, arrival\_time\}}. Indices wrap around, so the array works as a circle. The \code{while} loops
+re-check the condition after every wake-up. Requests already being served are not counted in \code{count}.}
+
+\newpage
+% =====================================================================
+\figtitle{Figure 4. How does a worker decide what to answer?}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[core, text width=6cm] (start) at (8.7,0) {\textbf{Start}: \code{total\_req++}, read the request line\\ (nothing received: close)};
+\node[dec] (meth) at (8.7,-1.7) {method?\\ (any letter case)};
+\draw[flow] (start) -- (meth);
+
+% POST
+\node[shared, text width=3.6cm] (post) at (2.1,-3.5)
+  {\code{post\_req++}\\ copy the whole log\\ (\textbf{read} lock)};
+\draw[flow] (meth.west) -| node[above,lab,pos=0.25]{POST} (post.north);
+\node[store, text width=3.6cm] (pok) at (2.1,-13.9)
+  {\textbf{200 OK}\\ \code{text/plain}\\ body = the log};
+\draw[flow] (post) -- (pok);
+
+% other
+\node[err, text width=3.0cm] (e501) at (15.4,-1.7) {\textbf{501}\\ Not Implemented};
+\draw[flow] (meth.east) -- node[above,lab]{anything else} (e501.west);
+
+% GET
+\node[core, text width=6.6cm] (path) at (8.7,-4.0)
+  {read headers, build the path\\[2pt]
+   URI contains \code{..}: \code{./public/home.html}\\
+   otherwise: \code{./public/}\emph{URI}\\
+   static URI ending in \code{/}: add \code{home.html}\\
+   CGI: text after \code{?} becomes the arguments};
+\draw[flow] (meth) -- node[right=2pt,lab]{GET} (path);
+
+\node[ext, text width=3.0cm] (drop) at (15.4,-4.0) {\textbf{Dropped}\\ close, no reply};
+\draw[ret] (path.east) -- node[above,lab,align=center]{ends before\\ blank line} (drop.west);
+
+\node[dec] (ex) at (8.7,-6.3) {\code{stat()} succeeds?};
+\draw[flow] (path) -- (ex);
+\node[err, text width=3.0cm] (e404) at (15.4,-6.3) {\textbf{404}\\ Not found};
+\draw[flow] (ex.east) -- node[above,lab]{no} (e404.west);
+
+\node[dec] (kind) at (8.7,-8.1) {dynamic?\\ (``cgi'' in URI, no \code{..})};
+\draw[flow] (ex) -- node[right=2pt,lab]{yes} (kind);
+
+\node[dec] (ps) at (5.9,-10.0) {regular file,\\ owner can read?};
+\node[dec] (pd) at (11.7,-10.0) {regular file,\\ owner can execute?};
+\draw[flow] (kind.west) -| node[above,lab,pos=0.25]{no} (ps.north);
+\draw[flow] (kind.east) -| node[above,lab,pos=0.25]{yes} (pd.north);
+
+\node[err, text width=1.8cm] (f1) at (3.2,-11.7) {\textbf{403}\\ Forbidden};
+\node[err, text width=3.0cm] (f2) at (15.4,-11.7) {\textbf{403}\\ Forbidden};
+\draw[flow, draw=errline] (ps.west) -| node[above,lab,pos=0.2]{no} (f1.north);
+\draw[flow, draw=errline] (pd.east) -| node[above,lab,pos=0.2]{no} (f2.north);
+
+\node[core, text width=3.0cm] (st) at (5.9,-12.0) {\code{stat\_req++}\\ read the file};
+\node[core, text width=3.4cm] (dy) at (11.7,-12.0) {\code{dynm\_req++}\\ run the CGI program};
+\draw[flow] (ps) -- node[right=2pt,lab,pos=0.4]{yes} (st);
+\draw[flow] (pd) -- node[right=2pt,lab,pos=0.4]{yes} (dy);
+
+\node[shared, text width=6.4cm] (app) at (8.7,-13.9) {append the statistics to the log\\ (\textbf{write} lock)};
+\draw[flow] (st.south) -- (st.south |- app.north);
+\draw[flow] (dy.south) -- (dy.south |- app.north);
+\node[store, text width=3.6cm] (gok) at (15.4,-13.9) {\textbf{200 OK}\\ body = file, or\\ CGI output};
+\draw[flow] (app.east) -- (gok.west);
+\end{tikzpicture}
+\end{center}
+{\small Every reply, including errors, carries the statistics headers. \code{total\_req} counts every request;
+the static, dynamic and POST counters count only requests that passed all checks (POST has none), so their sum can be
+smaller than the total. A dropped connection still counts in \code{total\_req}.}
+
+\vspace{4pt}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\node[lab] at (8.7,1.05) {\textbf{Invariant per worker}};
+\node[core, minimum width=3.2cm] at (2.2,0.3) {\code{total\_req}};
+\node[lab] at (4.35,0.3) {$=$};
+\node[store, minimum width=2.6cm] at (6.1,0.3) {\code{stat\_req}};
+\node[lab] at (7.8,0.3) {$+$};
+\node[store, minimum width=2.6cm] at (9.5,0.3) {\code{dynm\_req}};
+\node[lab] at (11.2,0.3) {$+$};
+\node[store, minimum width=2.6cm] at (12.9,0.3) {\code{post\_req}};
+\node[lab] at (14.6,0.3) {$+$};
+\node[err, minimum width=2.0cm, text width=1.9cm] at (16.2,0.3) {errors, drops};
+\end{tikzpicture}
+\end{center}
+
+\newpage
+% =====================================================================
+\figtitle{Figure 5. Who may use the log at the same time? (reader--writer lock, writer priority)}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm, state/.style={box, rounded corners=12pt, minimum width=3.3cm,
+  minimum height=1.6cm, line width=0.9pt}]
+\node[state, fill=corefill, draw=coreline] (R) at (1.75,0)
+  {\textbf{READING}\\ \code{active\_readers} $\ge 1$\\ POSTs share the log};
+\node[state, fill=exfill, draw=exline, minimum width=2.4cm] (F) at (8.5,0) {\textbf{FREE}\\ no one holds it};
+\node[state, fill=shfill, draw=shline] (W) at (15.65,0)
+  {\textbf{WRITING}\\ \code{active\_writers} $=1$\\ one GET, alone};
+
+\draw[flow] ([yshift=5pt]F.west) -- node[above,lab,align=center]{\code{read\_lock}:\\ no writer waiting}
+  ([yshift=5pt]R.east);
+\draw[flow] ([yshift=-5pt]R.east) -- node[below,lab,align=center]{last \code{read\_unlock}:\\ signal a waiting\\ writer}
+  ([yshift=-5pt]F.west);
+\draw[flow] ([yshift=5pt]F.east) -- node[above,lab]{\code{write\_lock}} ([yshift=5pt]W.west);
+\draw[flow] ([yshift=-5pt]W.west) -- node[below,lab,align=center]{\code{write\_unlock}:\\ signal a waiting writer,\\
+  else wake all readers} ([yshift=-5pt]F.east);
+\draw[flow] ([xshift=-8mm]R.north) .. controls +(-0.5,1.2) and +(0.5,1.2) ..
+  node[above,lab,align=center]{more readers join,\\ if no writer waits} ([xshift=8mm]R.north);
+
+\node[err, text width=6.6cm] at (8.7,-2.5) {A writer is \textbf{waiting}: new readers block, even while
+  others are still reading.};
+\end{tikzpicture}
+\end{center}
+{\small \code{write\_lock} waits until there are no active readers and no active writer. The trade-off of writer
+priority: a continuous stream of GET requests can keep POST requests waiting (reader starvation).}
+
+\vspace{8pt}
+% =====================================================================
+\figtitle{Figure 6. What does the lock do over time? (\code{debug\_sleep} = 1 keeps each holder inside for 1 s)}
+\begin{center}
+\begin{tikzpicture}[x=3.9cm,y=0.62cm,
+  rd/.style={fill=corefill, draw=coreline, line width=0.7pt},
+  wr/.style={fill=shfill, draw=shline, line width=0.7pt},
+  wt/.style={fill=errfill, draw=errline, line width=0.6pt, dash pattern=on 2pt off 1.5pt}]
+% ---- grid helper
+\newcommand{\grid}[2]{\foreach \t in {0,0.5,1,1.5,2,2.5,3}{\draw[exline!35] (\t,#1) -- (\t,#2);}}
+% A: writer priority
+\node[lab, anchor=west] at (-0.55,1.0) {\textbf{A. Writer priority}};
+\grid{0.6}{-2.5}
+\node[lab, anchor=east] at (-0.05,0) {POST 1};
+\node[lab, anchor=east] at (-0.05,-1) {GET};
+\node[lab, anchor=east] at (-0.05,-2) {POST 2};
+\draw[rd] (0,-0.35) rectangle (1,0.35);       \node[lab] at (0.5,0) {reading};
+\draw[wt] (0.2,-1.35) rectangle (1,-0.65);    \node[lab] at (0.6,-1) {waits};
+\draw[wr] (1,-1.35) rectangle (2,-0.65);      \node[lab] at (1.5,-1) {writing};
+\draw[wt] (0.4,-2.35) rectangle (2,-1.65);    \node[lab] at (1.2,-2) {waits behind the writer};
+\draw[rd] (2,-2.35) rectangle (3,-1.65);      \node[lab] at (2.5,-2) {reading};
+% B: readers overlap
+\node[lab, anchor=west] at (-0.55,-3.4) {\textbf{B. Three POSTs: readers overlap}};
+\grid{-3.8}{-6.9}
+\foreach \n/\y/\s in {1/-4.4/0, 2/-5.4/0.05, 3/-6.4/0.1}{
+  \node[lab, anchor=east] at (-0.05,\y) {POST \n};
+  \draw[rd] (\s,\y-0.35) rectangle (\s+1,\y+0.35); \node[lab] at (\s+0.5,\y) {reading};}
+\node[lab, anchor=west, text=stline] at (1.25,-5.4) {\textbf{all done after about 1 s}};
+% C: writers serialise
+\node[lab, anchor=west] at (-0.55,-7.8) {\textbf{C. Three GETs: writers take turns}};
+\grid{-8.2}{-11.3}
+\node[lab, anchor=east] at (-0.05,-8.8) {GET 1};
+\node[lab, anchor=east] at (-0.05,-9.8) {GET 2};
+\node[lab, anchor=east] at (-0.05,-10.8) {GET 3};
+\draw[wr] (0,-9.15) rectangle (1,-8.45);       \node[lab] at (0.5,-8.8) {writing};
+\draw[wt] (0.05,-10.15) rectangle (1,-9.45);   \node[lab] at (0.52,-9.8) {waits};
+\draw[wr] (1,-10.15) rectangle (2,-9.45);      \node[lab] at (1.5,-9.8) {writing};
+\draw[wt] (0.1,-11.15) rectangle (2,-10.45);   \node[lab] at (1.05,-10.8) {waits};
+\draw[wr] (2,-11.15) rectangle (3,-10.45);     \node[lab] at (2.5,-10.8) {writing};
+% axis
+\draw[flow] (0,-11.6) -- (3.15,-11.6);
+\foreach \t in {0,0.5,1,1.5,2,2.5,3}{\draw[ink] (\t,-11.5) -- (\t,-11.7); \node[lab, anchor=north] at (\t,-11.75) {\t};}
+\node[lab] at (1.5,-12.75) {time (seconds)};
+\end{tikzpicture}
+\end{center}
+{\small Finish times match a run of the server with 8 workers: POST~1, GET and POST~2 sent 0.2 s apart finished
+at about 1, 2 and 3 s; three POSTs finished within 1.1 s; three GETs finished at about 1, 2 and 3 s.}
+
+\newpage
+% =====================================================================
+\figtitle{Figure 7. Where are the four timestamps of a GET request taken?}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+% phases
+\foreach \a/\b/\f/\d/\t in {1.0/4.8/shfill/shline/{waiting in\\ the queue},
+  4.8/10.0/corefill/coreline/{parse, check, read the file\\ or run the CGI program},
+  10.0/14.4/shfill/shline/{wait for the lock\\ + append to log},
+  14.4/17.0/corefill/coreline/{send the\\ response}}{
+  \draw[fill=\f, draw=\d, line width=0.7pt] (\a,0) rectangle (\b,1.1);
+  \node[lab, align=center] at ({(\a+\b)/2},0.55) {\t};}
+% markers
+\foreach \x/\n/\h in {1.0/{Req-Arrival}/{after \code{accept}}, 4.8/{Req-Dispatch}/{after dequeue},
+  10.0/{Log-Arrival}/{before the lock}, 14.4/{Log-Dispatch}/{after unlock}}{
+  \draw[line width=1.2pt, draw=ink] (\x,-0.15) -- (\x,1.55);
+  \fill[ink] (\x,1.55) circle (2pt);
+  \node[lab, anchor=south] at (\x,1.65) {\textbf{Stat-\n}};
+  \node[lab, anchor=north, text=exline] at (\x,-0.2) {\h};}
+\draw[flow] (0.4,-0.95) -- node[below,lab]{time} (17.2,-0.95);
+\end{tikzpicture}
+\end{center}
+{\small The figure shows order, not scale. Error replies report both log times as zero.
+\code{debug\_sleep} is used in two units: as microseconds right after dispatch, and as \emph{seconds} while
+holding the log lock.}
+
+\vspace{6pt}
+\figtitle{Figure 8. What does a static response look like, and what does the log keep?}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,
+  txt/.style={font=\ttfamily\scriptsize, text=ink, align=left, anchor=north west, inner sep=4pt}]
+% response
+\node[lab, anchor=west] at (0,0.35) {\textbf{Response sent to the client}};
+\fill[exfill] (0,0) rectangle (8.2,-1.75);
+\fill[shfill] (0,-1.75) rectangle (8.2,-4.85);
+\fill[stfill] (0,-4.85) rectangle (8.2,-6.0);
+\draw[exline, line width=0.6pt] (0,0) rectangle (8.2,-6.0);
+\node[txt] at (0,-0.05) {HTTP/1.0 200 OK\\ Server: OS-HW3 Web Server\\ Content-Length: 293\\ Content-Type: text/html};
+\node[txt] at (0,-1.78) {Stat-Req-Arrival:: 1798395696.996901\\ Stat-Req-Dispatch:: 1798395696.996955\\
+  Stat-Log-Arrival:: 1798395697.002100\\ Stat-Log-Dispatch:: 1798395697.002103\\ Stat-Thread-Id:: 1\\
+  Stat-Thread-Count:: 1\\ Stat-Thread-Static:: 1\\ Stat-Thread-Dynamic:: 0\\ Stat-Thread-Post:: 0};
+\node[txt] at (0,-4.9) {(blank line)\\ <html> ... </html>};
+\node[lab, anchor=east] at (8.1,-0.3) {\emph{status and headers}};
+\node[lab, anchor=east] at (8.1,-2.05) {\emph{statistics}};
+\node[lab, anchor=east] at (8.1,-5.15) {\emph{body}};
+
+% log entry
+\node[lab, anchor=west] at (9.2,0.35) {\textbf{Entry appended to the log for that request}};
+\fill[shfill] (9.2,-1.75) rectangle (17.4,-4.85);
+\draw[exline, line width=0.6pt] (9.2,-1.75) rectangle (17.4,-4.85);
+\node[txt] at (9.2,-1.78) {Stat-Req-Arrival:: 1798395696.996901\\ Stat-Req-Dispatch:: 1798395696.996955\\
+  Stat-Log-Arrival:: 1798395697.002100\\ \textcolor{errline}{Stat-Log-Dispatch:: 0.000000}\\ Stat-Thread-Id:: 1\\
+  Stat-Thread-Count:: 1\\ Stat-Thread-Static:: 1\\ Stat-Thread-Dynamic:: 0\\ Stat-Thread-Post:: 0};
+\draw[ret] (8.25,-3.5) -- (9.15,-3.5);
+\node[err, text width=7.6cm] at (13.3,-0.75) {\code{Log-Dispatch} is still zero in the log: the entry is
+  written \emph{before} that time is taken.};
+\node[ext, text width=7.6cm] at (13.3,-5.55) {A POST returns all such entries, one after another, each ending
+  with a blank line.};
+\end{tikzpicture}
+\end{center}
+{\small For a CGI request the server sends no \code{Content-Length} or \code{Content-Type} of its own. The program's
+\code{Content-length} and \code{Content-type} lines come after the statistics block's blank line, so they arrive as
+the start of the body.}
+
+\newpage
+% =====================================================================
+\figtitle{Figure 9. Which data structures hold the state, and which threads share them?}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,
+  st/.style={box, align=left, font=\ttfamily\scriptsize, text width=#1, anchor=north}]
+% shared row
+\node[region, draw=shline, minimum width=17.4cm, minimum height=5.0cm, anchor=north west] at (0,0.2) {};
+\node[lab, anchor=north west] at (0.2,0.05) {\textbf{Shared by all threads} (each protected by its own mutex)};
+
+\node[st=4.6cm, shared] (slog) at (2.8,-0.7)
+  {\textbf{\rmfamily\footnotesize Server\_Log}\\[2pt] char *buffer\\ int size, capacity\\ int debug\_sleep\\
+   pthread\_mutex\_t mutex\\ pthread\_cond\_t\\ ~~readers\_ok, writers\_ok\\ int active\_readers\\
+   int active\_writers\\ int waiting\_writers};
+\node[st=4.1cm, shared] (pool) at (9.0,-0.7)
+  {\textbf{\rmfamily\footnotesize ThreadPool}\\[2pt] job\_t *buffer\\ int queue\_size\\ int head, tail, count\\
+   pthread\_mutex\_t lock\\ pthread\_cond\_t\\ ~~queue\_not\_full\\ ~~queue\_not\_empty};
+\node[st=3.0cm, shared] (job) at (14.9,-0.7)
+  {\textbf{\rmfamily\footnotesize job\_t}\\[2pt] int connfd\\ timeval\\ ~~arrival\_time};
+\draw[flow] (pool.east |- job) -- node[above,lab]{holds} (job);
+
+% private row
+\node[region, draw=coreline, minimum width=17.4cm, minimum height=3.9cm, anchor=north west] at (0,-6.1) {};
+\node[lab, anchor=south west] at (0.2,-9.85) {\textbf{Owned by one worker} (no lock needed)};
+\node[st=3.4cm, core] (args) at (5.6,-6.7)
+  {\textbf{\rmfamily\footnotesize WorkerArgs}\\[2pt] int thread\_id\\ ThreadPool *pool\\ server\_log log\\
+   int debug\_sleep};
+\node[st=3.4cm, core] (ts) at (10.2,-6.7)
+  {\textbf{\rmfamily\footnotesize Threads\_stats}\\[2pt] int id\\ int total\_req\\ int stat\_req\\ int dynm\_req\\
+   int post\_req};
+\node[st=3.4cm, core] (tm) at (14.9,-6.7)
+  {\textbf{\rmfamily\footnotesize time\_stats} (per request)\\[2pt] task\_arrival\\ task\_dispatch\\ log\_enter\\ log\_exit};
+
+\draw[flow] ([xshift=-10mm]args.north) -- node[left=2pt,lab]{points to} ([xshift=10mm]slog.south);
+\draw[flow] ([xshift=10mm]args.north) -- node[right=2pt,lab]{points to} ([xshift=-10mm]pool.south);
+\draw[ret] (job.south) -- node[left=2pt,lab,align=right]{arrival time\\ is copied} (tm.north);
+\end{tikzpicture}
+\end{center}
+
+\figtitle{Source files}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm, f/.style={box, text width=#1, minimum height=1.1cm}]
+\node[f=3.4cm, core] (s) at (8.7,0) {\textbf{\code{server.c}}\\ main, queue, workers};
+\node[f=3.6cm, core] (r) at (8.7,-2.0) {\textbf{\code{request.c}, \code{.h}}\\ HTTP handling, statistics};
+\node[f=3.4cm, shared] (l) at (14.6,-2.0) {\textbf{\code{log.c}, \code{.h}}\\ thread-safe log};
+\node[f=4.4cm, ext] (g) at (8.7,-4.2) {\textbf{\code{segel.c}, \code{.h}}\\ system-call wrappers, robust I/O, sockets};
+\node[f=2.8cm, ext] (c) at (1.6,-4.2) {\textbf{\code{client.c}}\\ test client};
+\node[f=2.8cm, store] (o) at (15.8,-4.2) {\textbf{\code{output.c}}\\ sample CGI: waits};
+\draw[flow] (s) -- (r);
+\draw[flow] (s.east) -| (l.north);
+\draw[flow] (r) -- (l);
+\draw[flow] (s.west) -- (4.8,0) |- ([yshift=8pt]g.west);
+\draw[flow] (r) -- (g);
+\draw[flow] ([yshift=-6pt]c.east) -- ([yshift=-6pt]g.west);
+\draw[flow] (o) -- (g);
+\end{tikzpicture}
+\end{center}
+{\small An arrow means ``uses''. \code{output.c} only includes \code{segel.h} and is built as
+\code{public/output.cgi}; it waits for the number of seconds given after \code{?} (default 5), which makes
+concurrent requests easy to observe. Build with \code{make}.}
+
+\end{document}
